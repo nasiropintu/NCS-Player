@@ -1,0 +1,10 @@
+[Bb]in/
+[Oo]bj/
+[pP]ublish/
+.vs/
+.idea/
+*.user
+*.suo
+*.pdb
+*.cache
+IconRender/
