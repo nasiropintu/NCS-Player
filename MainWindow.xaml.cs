@@ -6,7 +6,11 @@ using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.IO;
 using System.Linq;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Reflection;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -28,6 +32,8 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(250) };
     private readonly DispatcherTimer controlsIdleTimer = new() { Interval = TimeSpan.FromMilliseconds(100) };
     private readonly DispatcherTimer badgeTimer = new() { Interval = TimeSpan.FromMilliseconds(650) };
+    private readonly DispatcherTimer updateCheckTimer = new() { Interval = TimeSpan.FromHours(1) };
+    private readonly CancellationTokenSource updateCancellation = new();
     private LibVLC? libVlc;
     private VlcMediaPlayer? mediaPlayer;
     private bool suppressSeek;
@@ -42,6 +48,8 @@ public partial class MainWindow : Window
     private NativePoint lastPointerPosition;
     private DateTime lastPointerActivityUtc;
     private bool pointerPositionInitialized;
+    private bool updateCheckInProgress;
+    private string? updateZipPath;
     private int repeatMode;
     private float playbackSpeed = 1f;
     private readonly Random random = new();
@@ -65,7 +73,14 @@ public partial class MainWindow : Window
         timer.Tick += Timer_Tick;
         controlsIdleTimer.Tick += ControlsIdleTimer_Tick;
         badgeTimer.Tick += (_, _) => { badgeTimer.Stop(); CenterPlaybackBadge.Opacity = 0; };
-        Loaded += (_, _) => OpenArguments();
+        updateCheckTimer.Tick += async (_, _) => await CheckForUpdatesAsync(force: false);
+        Loaded += (_, _) =>
+        {
+            OpenArguments();
+            PrepareUpdateButton();
+            updateCheckTimer.Start();
+            _ = CheckForUpdatesAsync(force: false);
+        };
     }
 
     private void Window_Loaded(object sender, RoutedEventArgs e)
@@ -389,6 +404,67 @@ public partial class MainWindow : Window
         }
     }
 
+    private void PrepareUpdateButton()
+    {
+        var currentVersion = Assembly.GetExecutingAssembly().GetName().Version ?? new Version(1, 0, 0);
+        var downloaded = AutoUpdateService.FindDownloadedPackage(currentVersion);
+        if (downloaded is null) return;
+        updateZipPath = downloaded.Value.Path;
+        UpdateButton.Content = "Update ready";
+        UpdateButton.ToolTip = $"Version {downloaded.Value.Version} is downloaded. Click to open it.";
+    }
+
+    private async void UpdateButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (!String.IsNullOrWhiteSpace(updateZipPath) && File.Exists(updateZipPath))
+        {
+            try { Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{updateZipPath}\"") { UseShellExecute = true }); }
+            catch { Status.Text = "The downloaded update is in your local NCS Player Updates folder."; }
+            return;
+        }
+        await CheckForUpdatesAsync(force: true);
+    }
+
+    private async Task CheckForUpdatesAsync(bool force)
+    {
+        if (updateCheckInProgress || AutoUpdateService.WasCheckedRecently(force)) return;
+        updateCheckInProgress = true;
+        var previousContent = UpdateButton.Content;
+        UpdateButton.IsEnabled = false;
+        if (force) UpdateButton.Content = "Checking…";
+        try
+        {
+            var currentVersion = Assembly.GetExecutingAssembly().GetName().Version ?? new Version(1, 0, 0);
+            var update = await AutoUpdateService.FindUpdateAsync(currentVersion, updateCancellation.Token);
+            AutoUpdateService.MarkCheckAttempted();
+            if (update is null)
+            {
+                if (force) Status.Text = "NCS Player is up to date.";
+                UpdateButton.Content = previousContent;
+                return;
+            }
+
+            UpdateButton.Content = "Downloading…";
+            Status.Text = $"Downloading NCS Player {update.Tag}…";
+            updateZipPath = await AutoUpdateService.DownloadAndVerifyAsync(update, updateCancellation.Token);
+            UpdateButton.Content = "Update ready";
+            UpdateButton.ToolTip = $"Version {update.Version} is downloaded. Click to open it.";
+            Status.Text = $"NCS Player {update.Tag} downloaded and verified. Close the app and extract the update package to install it.";
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception)
+        {
+            AutoUpdateService.MarkCheckAttempted();
+            UpdateButton.Content = previousContent;
+            if (force) Status.Text = "Could not check for updates. Check your internet connection and try again.";
+        }
+        finally
+        {
+            UpdateButton.IsEnabled = true;
+            updateCheckInProgress = false;
+        }
+    }
+
     private void ReleaseMedia()
     {
         timer.Stop();
@@ -569,6 +645,8 @@ public partial class MainWindow : Window
 
     private void Window_Closing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
+        updateCheckTimer.Stop();
+        updateCancellation.Cancel();
         try { ReleaseMedia(); }
         catch { }
         mediaPlayer?.Dispose();

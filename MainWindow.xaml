@@ -39,6 +39,7 @@
     <Border x:Name="TopBar" Grid.Row="0" Background="#0B0C0F" BorderBrush="#1A1D23" BorderThickness="0,0,0,1" MouseLeftButtonDown="TopBar_MouseLeftButtonDown">
       <DockPanel LastChildFill="True" Margin="10,0,6,0">
         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" shell:WindowChrome.IsHitTestVisibleInChrome="True">
+          <Button x:Name="UpdateButton" Content="Updates" ToolTip="Automatically check for player updates" Click="UpdateButton_Click" Style="{StaticResource ToolButton}"/>
           <Button x:Name="SubtitlesButton" Content="CC" ToolTip="Subtitle tracks and subtitle files" Click="Subtitles_Click" Style="{StaticResource ToolButton}" IsEnabled="False"/>
           <Button x:Name="AudioTracksButton" Content="♫" ToolTip="Audio tracks" Click="AudioTracks_Click" Style="{StaticResource ToolButton}" IsEnabled="False"/>
           <Button Content="◐" ToolTip="Toggle light/dark theme" Click="Theme_Click" Style="{StaticResource ToolButton}"/>
