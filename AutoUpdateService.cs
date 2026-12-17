@@ -14,7 +14,7 @@ internal sealed record UpdatePackage(Version Version, string Tag, Uri DownloadUr
 
 internal static class AutoUpdateService
 {
-    private const string PackageName = "NCSPlayer-win-x64.zip";
+    private const string PackageName = "NCSPlayer-Setup.exe";
     private const string ChecksumName = PackageName + ".sha256";
     private static readonly HttpClient Client = CreateClient();
     private static readonly string UpdateRoot = Path.Combine(

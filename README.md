@@ -6,9 +6,9 @@ NCS Player is a Windows media player project built with WPF and .NET 8. Playback
 
 Open `NcsPlayer.csproj` in Visual Studio or build it with the .NET SDK on Windows.
 
-GitHub Actions builds a self-contained Windows x64 package on pushes, pull requests, or when started manually. Download the `NCSPlayer-win-x64` artifact from the workflow run, extract it, and run `NCSPlayer.exe`. Keep the included `libvlc` folder beside the executable; it contains VLC runtime files required for playback. Push a version tag such as `v1.0.1` to also create a GitHub Release with the app ZIP and SHA-256 checksum attached.
+GitHub Actions builds a self-contained Windows x64 app and packages it in the `NCSPlayer-Setup.exe` installer. Download the installer artifact from the workflow run, or push a version tag such as `v1.0.2` to create a GitHub Release with the installer and its SHA-256 checksum attached.
 
-NCS Player checks GitHub Releases when it starts and every hour while open. When it finds a newer version, it downloads and verifies the Windows package in the background. The **Update ready** button opens the downloaded package in File Explorer; close the player and extract the ZIP to install it. Updates are downloaded automatically, but they do not silently replace the running app.
+NCS Player checks GitHub Releases when it starts and every hour while open. When it finds a newer version, it downloads and verifies the Windows installer in the background. The **Update ready** button locates the downloaded installer in File Explorer; close the player and run it to install the update.
 
 ## Product direction
 

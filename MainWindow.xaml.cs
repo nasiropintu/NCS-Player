@@ -49,7 +49,7 @@ public partial class MainWindow : Window
     private DateTime lastPointerActivityUtc;
     private bool pointerPositionInitialized;
     private bool updateCheckInProgress;
-    private string? updateZipPath;
+    private string? updateInstallerPath;
     private int repeatMode;
     private float playbackSpeed = 1f;
     private readonly Random random = new();
@@ -407,16 +407,16 @@ public partial class MainWindow : Window
         var currentVersion = Assembly.GetExecutingAssembly().GetName().Version ?? new Version(1, 0, 0);
         var downloaded = AutoUpdateService.FindDownloadedPackage(currentVersion);
         if (downloaded is null) return;
-        updateZipPath = downloaded.Value.Path;
+        updateInstallerPath = downloaded.Value.Path;
         UpdateButton.Content = "Update ready";
-        UpdateButton.ToolTip = $"Version {downloaded.Value.Version} is downloaded. Click to open it.";
+        UpdateButton.ToolTip = $"Version {downloaded.Value.Version} installer is downloaded. Click to locate it.";
     }
 
     private async void UpdateButton_Click(object sender, RoutedEventArgs e)
     {
-        if (!String.IsNullOrWhiteSpace(updateZipPath) && File.Exists(updateZipPath))
+        if (!String.IsNullOrWhiteSpace(updateInstallerPath) && File.Exists(updateInstallerPath))
         {
-            try { Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{updateZipPath}\"") { UseShellExecute = true }); }
+            try { Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{updateInstallerPath}\"") { UseShellExecute = true }); }
             catch { Status.Text = "The downloaded update is in your local NCS Player Updates folder."; }
             return;
         }
@@ -444,10 +444,10 @@ public partial class MainWindow : Window
 
             UpdateButton.Content = "Downloading…";
             Status.Text = $"Downloading NCS Player {update.Tag}…";
-            updateZipPath = await AutoUpdateService.DownloadAndVerifyAsync(update, updateCancellation.Token);
+            updateInstallerPath = await AutoUpdateService.DownloadAndVerifyAsync(update, updateCancellation.Token);
             UpdateButton.Content = "Update ready";
-            UpdateButton.ToolTip = $"Version {update.Version} is downloaded. Click to open it.";
-            Status.Text = $"NCS Player {update.Tag} downloaded and verified. Close the app and extract the update package to install it.";
+            UpdateButton.ToolTip = $"Version {update.Version} installer is downloaded. Click to locate it.";
+            Status.Text = $"NCS Player {update.Tag} installer downloaded and verified. Close the player, then run the installer.";
         }
         catch (OperationCanceledException) { }
         catch (Exception)
