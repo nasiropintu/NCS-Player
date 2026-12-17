@@ -1,0 +1,48 @@
+name: Build Windows app
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v6
+
+      - name: Set up .NET 8
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Publish Windows x64 app
+        run: >-
+          dotnet publish .\NcsPlayer.csproj
+          --configuration Release
+          --runtime win-x64
+          --self-contained true
+          --output .\artifacts\NCSPlayer-win-x64
+
+      - name: Verify publish output
+        shell: pwsh
+        run: |
+          if (-not (Test-Path .\artifacts\NCSPlayer-win-x64\NCSPlayer.exe)) {
+            throw 'NCSPlayer.exe was not produced.'
+          }
+          if (-not (Test-Path .\artifacts\NCSPlayer-win-x64\libvlc\win-x64\libvlc.dll)) {
+            throw 'The VLC runtime was not included in the publish output.'
+          }
+
+      - name: Upload Windows app
+        uses: actions/upload-artifact@v6
+        with:
+          name: NCSPlayer-win-x64
+          path: .\artifacts\NCSPlayer-win-x64\
+          if-no-files-found: error
+          retention-days: 30

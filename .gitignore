@@ -2,6 +2,7 @@
 [Oo]bj/
 [pP]ublish/
 [pP]ublish-*/
+artifacts/
 .vs/
 .idea/
 *.user
