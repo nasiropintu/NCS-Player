@@ -1,4 +1,5 @@
-using DirectShowLib;
+using LibVLCSharp.Shared;
+using VlcMediaPlayer = LibVLCSharp.Shared.MediaPlayer;
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
@@ -18,15 +19,12 @@ namespace NcsPlayer;
 public partial class MainWindow : Window
 {
     [DllImport("dwmapi.dll", PreserveSig = true)] private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int valueSize);
-    private static readonly string[] MediaExtensions = [".mp4", ".m4v", ".mkv", ".mka", ".mov", ".webm", ".avi", ".mp3", ".wav", ".ogg", ".oga", ".m4a", ".aac", ".flac", ".opus", ".wma", ".ac3", ".eac3", ".dts", ".thd", ".truehd"];
+    private static readonly string[] MediaExtensions = [".mp4", ".m4v", ".mkv", ".mka", ".mov", ".webm", ".avi", ".mp3", ".wav", ".ogg", ".oga", ".m4a", ".aac", ".flac", ".opus", ".wma", ".ac3", ".eac3", ".dts", ".thd", ".truehd", ".mpg", ".mpeg", ".ts", ".mts", ".m2ts", ".wmv", ".asf", ".3gp", ".flv"];
     private readonly ObservableCollection<string> files = [];
     private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(250) };
     private Forms.Panel? videoSurface;
-    private IGraphBuilder? graph;
-    private IMediaControl? mediaControl;
-    private IMediaSeeking? mediaSeeking;
-    private IBasicAudio? basicAudio;
-    private IVideoWindow? videoWindow;
+    private LibVLC? libVlc;
+    private VlcMediaPlayer? mediaPlayer;
     private bool suppressSeek;
     private bool suppressQueueSelection;
     private bool draggingSeek;
@@ -38,6 +36,15 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        Core.Initialize();
+        libVlc = new LibVLC();
+        mediaPlayer = new VlcMediaPlayer(libVlc);
+        mediaPlayer.EndReached += (_, _) => Dispatcher.BeginInvoke(() =>
+        {
+            if (Queue.SelectedIndex + 1 < files.Count) LoadMedia(Queue.SelectedIndex + 1, true);
+            else { PauseGraph(); SeekTo(0); }
+        });
+        mediaPlayer.EncounteredError += (_, _) => Dispatcher.BeginInvoke(() => Status.Text = "This media could not be decoded.");
         Queue.ItemsSource = files;
         timer.Tick += Timer_Tick;
         Loaded += (_, _) => OpenArguments();
@@ -46,6 +53,7 @@ public partial class MainWindow : Window
     private void Window_Loaded(object sender, RoutedEventArgs e)
     {
         videoSurface = new Forms.Panel { Dock = Forms.DockStyle.Fill, BackColor = System.Drawing.Color.Black };
+        videoSurface.Controls.Add(new LibVLCSharp.WinForms.VideoView { Dock = Forms.DockStyle.Fill, MediaPlayer = mediaPlayer });
         VideoHost.Child = videoSurface;
         videoSurface.Resize += (_, _) => ResizeVideo();
         videoSurface.AllowDrop = true;
@@ -92,62 +100,37 @@ public partial class MainWindow : Window
         if (index < 0 || index >= files.Count || videoSurface is null) return;
         try
         {
-            ReleaseGraph();
             suppressQueueSelection = true;
             Queue.SelectedIndex = index;
             suppressQueueSelection = false;
             var path = files[index];
-            graph = (IGraphBuilder)new FilterGraph();
-            DsError.ThrowExceptionForHR(graph.RenderFile(path, null));
-            mediaControl = (IMediaControl)graph;
-            mediaSeeking = (IMediaSeeking)graph;
-            try { basicAudio = (IBasicAudio)graph; } catch { basicAudio = null; }
-            try { videoWindow = (IVideoWindow)graph; } catch { videoWindow = null; }
-
-            var hasVideo = false;
-            try
-            {
-                var basicVideo = (IBasicVideo)graph;
-                basicVideo.GetVideoSize(out var width, out var height);
-                hasVideo = width > 0 && height > 0;
-                if (Marshal.IsComObject(basicVideo)) Marshal.ReleaseComObject(basicVideo);
-            }
-            catch { hasVideo = false; }
-
-            if (hasVideo && videoWindow is not null)
-            {
-                DsError.ThrowExceptionForHR(videoWindow.put_Owner(videoSurface.Handle));
-                DsError.ThrowExceptionForHR(videoWindow.put_WindowStyle((DirectShowLib.WindowStyle)(0x40000000 | 0x04000000 | 0x02000000)));
-                DsError.ThrowExceptionForHR(videoWindow.put_MessageDrain(videoSurface.Handle));
-                DsError.ThrowExceptionForHR(videoWindow.put_Visible(OABool.True));
-                VideoHost.Visibility = Visibility.Visible;
-                AudioArtwork.Visibility = Visibility.Collapsed;
-                ResizeVideo();
-            }
-            else
-            {
-                VideoHost.Visibility = Visibility.Collapsed;
-                AudioArtwork.Visibility = Visibility.Visible;
-            }
+            ReleaseMedia();
+            var audioOnly = new[] { ".mp3", ".wav", ".ogg", ".oga", ".m4a", ".aac", ".flac", ".opus", ".wma" }.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase);
+            VideoHost.Visibility = audioOnly ? Visibility.Collapsed : Visibility.Visible;
+            AudioArtwork.Visibility = audioOnly ? Visibility.Visible : Visibility.Collapsed;
+            SubtitlesButton.Visibility = audioOnly ? Visibility.Collapsed : Visibility.Visible;
 
             EmptyState.Visibility = Visibility.Collapsed;
             loadedPath = path;
             NowPlaying.Text = "  ·  " + Path.GetFileName(path);
-            Status.Text = hasVideo ? "Video ready" : "Audio ready";
+            Status.Text = audioOnly ? "Audio ready" : "Video ready";
             ApplyVolume();
-            GetDuration(out var duration);
-            Duration.Text = FormatTime(duration);
+            using (var media = new Media(libVlc!, new Uri(path)))
+            {
+                mediaPlayer!.Media = media;
+            }
+            Duration.Text = "--:--";
             suppressSeek = true; Seek.Value = 0; suppressSeek = false;
             if (autoplay) PlayGraph();
-            else { DsError.ThrowExceptionForHR(mediaControl.Pause()); PlayButton.Content = "▶"; }
+            else PlayButton.Content = "▶";
         }
         catch (Exception error)
         {
-            ReleaseGraph();
+            ReleaseMedia();
             VideoHost.Visibility = Visibility.Collapsed;
             AudioArtwork.Visibility = Visibility.Collapsed;
             EmptyState.Visibility = Visibility.Visible;
-            Status.Text = "Could not play this file. Check that K-Lite/LAV is installed and enabled.";
+            Status.Text = "Could not open this media file.";
             NowPlaying.Text = "  ·  " + Path.GetFileName(files[index]);
             System.Windows.MessageBox.Show(this, error.Message, "NCS Player", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
@@ -155,8 +138,8 @@ public partial class MainWindow : Window
 
     private void PlayGraph()
     {
-        if (mediaControl is null) return;
-        DsError.ThrowExceptionForHR(mediaControl.Run());
+        if (mediaPlayer is null) return;
+        mediaPlayer.Play();
         PlayButton.Content = "Ⅱ";
         Status.Text = VideoHost.Visibility == Visibility.Visible ? "Playing video" : "Playing audio";
         timer.Start();
@@ -164,15 +147,15 @@ public partial class MainWindow : Window
 
     private void PauseGraph()
     {
-        if (mediaControl is null) return;
-        DsError.ThrowExceptionForHR(mediaControl.Pause());
+        if (mediaPlayer is null) return;
+        mediaPlayer.Pause();
         PlayButton.Content = "▶";
         Status.Text = "Paused";
     }
 
     private void Play_Click(object sender, RoutedEventArgs e)
     {
-        if (mediaControl is null)
+        if (loadedPath is null)
         {
             if (files.Count > 0) LoadMedia(Math.Max(0, Queue.SelectedIndex), true);
             else Open_Click(sender, e);
@@ -194,11 +177,11 @@ public partial class MainWindow : Window
 
     private void Timer_Tick(object? sender, EventArgs e)
     {
-        if (mediaSeeking is null) return;
+        if (mediaPlayer is null || loadedPath is null) return;
         try
         {
-            GetDuration(out var duration);
-            mediaSeeking.GetCurrentPosition(out var position);
+            var duration = mediaPlayer.Length * 10_000;
+            var position = mediaPlayer.Time * 10_000;
             Duration.Text = FormatTime(duration);
             Elapsed.Text = FormatTime(position);
             if (!draggingSeek && duration > 0)
@@ -207,20 +190,13 @@ public partial class MainWindow : Window
                 Seek.Value = Math.Clamp((double)position / duration, 0, 1);
                 suppressSeek = false;
             }
-            if (duration > 0 && position >= duration - 300000 && PlayButton.Content?.ToString() == "Ⅱ")
-            {
-                timer.Stop();
-                if (Queue.SelectedIndex + 1 < files.Count) LoadMedia(Queue.SelectedIndex + 1, true);
-                else { PauseGraph(); SeekTo(0); }
-            }
         }
         catch { }
     }
 
     private void GetDuration(out long duration)
     {
-        duration = 0;
-        try { mediaSeeking?.GetDuration(out duration); } catch { }
+        duration = mediaPlayer is null ? 0 : mediaPlayer.Length * 10_000;
     }
 
     private static string FormatTime(long mediaTime)
@@ -239,14 +215,12 @@ public partial class MainWindow : Window
     {
         if (!suppressSeek) Elapsed.Text = FormatTime((long)(e.NewValue * GetDurationValue()));
     }
-    private long GetDurationValue() { GetDuration(out var duration); return duration; }
+    private long GetDurationValue() => mediaPlayer is null ? 0 : mediaPlayer.Length * 10_000;
     private void SeekToFraction(double fraction)
     {
         var duration = GetDurationValue();
-        if (mediaSeeking is null || duration <= 0) return;
-        var position = (long)(Math.Clamp(fraction, 0, 1) * duration);
-        try { var stop = 0L; DsError.ThrowExceptionForHR(mediaSeeking.SetPositions(position, AMSeekingSeekingFlags.AbsolutePositioning, stop, AMSeekingSeekingFlags.NoPositioning)); }
-        catch { }
+        if (mediaPlayer is null || duration <= 0) return;
+        try { mediaPlayer.Time = (long)(Math.Clamp(fraction, 0, 1) * duration / 10_000); } catch { }
     }
     private void SeekTo(double fraction) { suppressSeek = true; Seek.Value = fraction; suppressSeek = false; SeekToFraction(fraction); }
 
@@ -254,33 +228,59 @@ public partial class MainWindow : Window
     {
         if (VolumeText is not null) VolumeText.Text = $"{(int)e.NewValue}%";
         if (Volume is null) return;
-        if (basicAudio is not null && !muted) ApplyVolume();
+        if (mediaPlayer is not null && !muted) ApplyVolume();
     }
     private void ApplyVolume()
     {
-        if (basicAudio is null) return;
-        var value = muted || Volume.Value <= 0 ? -10000 : (int)Math.Clamp(2000 * Math.Log10(Volume.Value / 100), -10000, 0);
-        try { basicAudio.put_Volume(value); } catch { }
+        if (mediaPlayer is null) return;
+        try { mediaPlayer.Mute = muted; mediaPlayer.Volume = (int)Volume.Value; } catch { }
     }
     private void Mute_Click(object sender, RoutedEventArgs e) { muted = !muted; ApplyVolume(); ((System.Windows.Controls.Button)sender).Content = muted ? "◖×" : "◖))"; }
 
-    private void ResizeVideo()
+    private void Subtitles_Click(object sender, RoutedEventArgs e)
     {
-        if (videoWindow is null || videoSurface is null || videoSurface.IsDisposed) return;
-        try { videoWindow.SetWindowPosition(0, 0, videoSurface.ClientSize.Width, videoSurface.ClientSize.Height); } catch { }
+        if (mediaPlayer is null || loadedPath is null) return;
+        var picker = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "Choose a subtitle file",
+            Filter = "Subtitle files|*.srt;*.ass;*.ssa;*.vtt;*.sub|All files|*.*"
+        };
+        if (picker.ShowDialog(this) != true) return;
+        try
+        {
+            if (!mediaPlayer.AddSlave(MediaSlaveType.Subtitle, new Uri(picker.FileName).AbsoluteUri, true))
+                Status.Text = "Could not load that subtitle file.";
+            else Status.Text = "Subtitle loaded";
+        }
+        catch (Exception error)
+        {
+            Status.Text = "Could not load that subtitle file.";
+            MessageBox.Show(this, error.Message, "NCS Player", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
     }
 
-    private void ReleaseGraph()
+    private void ResizeVideo()
+    {
+        // LibVLC's WinForms VideoView tracks its host panel size automatically.
+    }
+
+    private void ReleaseMedia()
     {
         timer.Stop();
-        try { mediaControl?.Stop(); } catch { }
-        try { videoWindow?.put_Visible(OABool.False); videoWindow?.put_Owner(IntPtr.Zero); } catch { }
-        ReleaseCom(videoWindow); ReleaseCom(basicAudio); ReleaseCom(mediaSeeking); ReleaseCom(mediaControl); ReleaseCom(graph);
-        videoWindow = null; basicAudio = null; mediaSeeking = null; mediaControl = null; graph = null;
+        try
+        {
+            if (mediaPlayer is not null)
+            {
+                mediaPlayer.Stop();
+                var current = mediaPlayer.Media;
+                mediaPlayer.Media = null;
+                current?.Dispose();
+            }
+        }
+        catch { }
         loadedPath = null;
         PlayButton.Content = "▶";
     }
-    private static void ReleaseCom(object? value) { if (value is not null && Marshal.IsComObject(value)) { try { Marshal.FinalReleaseComObject(value); } catch { } } }
 
     private void Root_DragEnter(object sender, System.Windows.DragEventArgs e) => e.Effects = e.Data.GetDataPresent(System.Windows.DataFormats.FileDrop) ? System.Windows.DragDropEffects.Copy : System.Windows.DragDropEffects.None;
     private void Root_Drop(object sender, System.Windows.DragEventArgs e)
@@ -351,7 +351,9 @@ public partial class MainWindow : Window
 
     private void Window_Closing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
-        try { ReleaseGraph(); }
-        catch { graph = null; mediaControl = null; mediaSeeking = null; basicAudio = null; videoWindow = null; }
+        try { ReleaseMedia(); }
+        catch { }
+        mediaPlayer?.Dispose();
+        libVlc?.Dispose();
     }
 }

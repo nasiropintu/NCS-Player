@@ -43,6 +43,7 @@
             <Border Width="190" Height="190" CornerRadius="38" Background="#2875DCC5" BorderBrush="#5A8EE9D4" BorderThickness="1"><TextBlock Text="♫" FontSize="100" Foreground="#A8F5E2" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
             <TextBlock Text="AUDIO PLAYER" Foreground="#C7D8DE" FontSize="13" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,18,0,0"/>
           </StackPanel>
+          <Button x:Name="SubtitlesButton" Content="CC  Subtitles" Click="Subtitles_Click" Style="{StaticResource SmallButton}" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,12,12,0" Panel.ZIndex="2" Visibility="Collapsed"/>
           <StackPanel x:Name="EmptyState" HorizontalAlignment="Center" VerticalAlignment="Center">
             <TextBlock Text="▶" Foreground="#76E2C7" FontSize="38" HorizontalAlignment="Center"/>
             <TextBlock Text="Drop media here or choose a file" Foreground="#EEF8FA" FontWeight="SemiBold" FontSize="18" HorizontalAlignment="Center" Margin="0,12,0,4"/>
