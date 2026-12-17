@@ -3,7 +3,6 @@
     <OutputType>WinExe</OutputType>
     <TargetFramework>net8.0-windows</TargetFramework>
     <UseWPF>true</UseWPF>
-    <UseWindowsForms>true</UseWindowsForms>
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <ImplicitUsings>disable</ImplicitUsings>
     <Nullable>enable</Nullable>
@@ -16,9 +15,23 @@
     <RootNamespace>NcsPlayer</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>ncs-player.ico</ApplicationIcon>
+    <VlcWindowsX86Enabled>false</VlcWindowsX86Enabled>
+    <VlcWindowsArm64Enabled>false</VlcWindowsArm64Enabled>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="LibVLCSharp.WinForms" Version="3.10.2" />
+    <PackageReference Include="LibVLCSharp.WPF" Version="3.10.2" />
     <PackageReference Include="VideoLAN.LibVLC.Windows" Version="3.0.24" />
   </ItemGroup>
+  <Target Name="CopyLibVlcRuntimeAssetsToPublish" AfterTargets="Publish">
+    <ItemGroup>
+      <LibVlcRootFiles Include="$(TargetDir)libvlc\win-x64\libvlc.dll;$(TargetDir)libvlc\win-x64\libvlccore.dll" />
+      <LibVlcHrtfFiles Include="$(TargetDir)libvlc\win-x64\hrtfs\**\*" />
+      <LibVlcLuaFiles Include="$(TargetDir)libvlc\win-x64\lua\**\*" />
+      <LibVlcPluginFiles Include="$(TargetDir)libvlc\win-x64\plugins\**\*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(LibVlcRootFiles)" DestinationFolder="$(PublishDir)libvlc\win-x64" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(LibVlcHrtfFiles)" DestinationFiles="@(LibVlcHrtfFiles->'$(PublishDir)libvlc\win-x64\hrtfs\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(LibVlcLuaFiles)" DestinationFiles="@(LibVlcLuaFiles->'$(PublishDir)libvlc\win-x64\lua\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(LibVlcPluginFiles)" DestinationFiles="@(LibVlcPluginFiles->'$(PublishDir)libvlc\win-x64\plugins\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+  </Target>
 </Project>

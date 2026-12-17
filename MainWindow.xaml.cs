@@ -1,4 +1,5 @@
 using LibVLCSharp.Shared;
+using LibVLCSharp.Shared.Structures;
 using VlcMediaPlayer = LibVLCSharp.Shared.MediaPlayer;
 using System;
 using System.Collections.Generic;
@@ -12,17 +13,21 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Interop;
 using System.Windows.Threading;
-using Forms = System.Windows.Forms;
 
 namespace NcsPlayer;
 
 public partial class MainWindow : Window
 {
     [DllImport("dwmapi.dll", PreserveSig = true)] private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int valueSize);
+    [StructLayout(LayoutKind.Sequential)] private struct NativePoint { public int X; public int Y; }
+    [StructLayout(LayoutKind.Sequential)] private struct NativeRect { public int Left; public int Top; public int Right; public int Bottom; }
+    [DllImport("user32.dll")] private static extern bool GetCursorPos(out NativePoint point);
+    [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr hwnd, out NativeRect rect);
     private static readonly string[] MediaExtensions = [".mp4", ".m4v", ".mkv", ".mka", ".mov", ".webm", ".avi", ".mp3", ".wav", ".ogg", ".oga", ".m4a", ".aac", ".flac", ".opus", ".wma", ".ac3", ".eac3", ".dts", ".thd", ".truehd", ".mpg", ".mpeg", ".ts", ".mts", ".m2ts", ".wmv", ".asf", ".3gp", ".flv"];
-    private readonly ObservableCollection<string> files = [];
+    private readonly ObservableCollection<MediaItem> files = [];
     private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(250) };
-    private Forms.Panel? videoSurface;
+    private readonly DispatcherTimer controlsIdleTimer = new() { Interval = TimeSpan.FromMilliseconds(100) };
+    private readonly DispatcherTimer badgeTimer = new() { Interval = TimeSpan.FromMilliseconds(650) };
     private LibVLC? libVlc;
     private VlcMediaPlayer? mediaPlayer;
     private bool suppressSeek;
@@ -31,34 +36,40 @@ public partial class MainWindow : Window
     private bool muted;
     private bool lightTheme;
     private bool isFullscreen;
+    private bool controlsHidden;
+    private bool shuffleEnabled;
+    private bool showRemaining;
+    private NativePoint lastPointerPosition;
+    private DateTime lastPointerActivityUtc;
+    private bool pointerPositionInitialized;
+    private int repeatMode;
+    private float playbackSpeed = 1f;
+    private readonly Random random = new();
     private string? loadedPath;
+
+    private sealed record MediaItem(string Path)
+    {
+        public string Name => System.IO.Path.GetFileName(Path);
+    }
 
     public MainWindow()
     {
         InitializeComponent();
         Core.Initialize();
-        libVlc = new LibVLC();
+        libVlc = new LibVLC("--avcodec-hw=none");
         mediaPlayer = new VlcMediaPlayer(libVlc);
-        mediaPlayer.EndReached += (_, _) => Dispatcher.BeginInvoke(() =>
-        {
-            if (Queue.SelectedIndex + 1 < files.Count) LoadMedia(Queue.SelectedIndex + 1, true);
-            else { PauseGraph(); SeekTo(0); }
-        });
+        VideoHost.MediaPlayer = mediaPlayer;
+        mediaPlayer.EndReached += (_, _) => Dispatcher.BeginInvoke(new Action(HandleMediaEnded));
         mediaPlayer.EncounteredError += (_, _) => Dispatcher.BeginInvoke(() => Status.Text = "This media could not be decoded.");
         Queue.ItemsSource = files;
         timer.Tick += Timer_Tick;
+        controlsIdleTimer.Tick += ControlsIdleTimer_Tick;
+        badgeTimer.Tick += (_, _) => { badgeTimer.Stop(); CenterPlaybackBadge.Opacity = 0; };
         Loaded += (_, _) => OpenArguments();
     }
 
     private void Window_Loaded(object sender, RoutedEventArgs e)
     {
-        videoSurface = new Forms.Panel { Dock = Forms.DockStyle.Fill, BackColor = System.Drawing.Color.Black };
-        videoSurface.Controls.Add(new LibVLCSharp.WinForms.VideoView { Dock = Forms.DockStyle.Fill, MediaPlayer = mediaPlayer });
-        VideoHost.Child = videoSurface;
-        videoSurface.Resize += (_, _) => ResizeVideo();
-        videoSurface.AllowDrop = true;
-        videoSurface.DragEnter += (_, e) => e.Effect = e.Data is not null && e.Data.GetDataPresent(Forms.DataFormats.FileDrop) ? Forms.DragDropEffects.Copy : Forms.DragDropEffects.None;
-        videoSurface.DragDrop += (_, e) => { if (e.Data?.GetData(Forms.DataFormats.FileDrop) is string[] paths) AddFiles(paths, true); };
         try { var acrylic = 3; DwmSetWindowAttribute(new WindowInteropHelper(this).Handle, 38, ref acrylic, sizeof(int)); } catch { }
     }
 
@@ -86,8 +97,8 @@ public partial class MainWindow : Window
         var firstNew = -1;
         foreach (var path in accepted)
         {
-            if (files.Contains(path, StringComparer.OrdinalIgnoreCase)) continue;
-            files.Add(path);
+            if (files.Any(file => StringComparer.OrdinalIgnoreCase.Equals(file.Path, path))) continue;
+            files.Add(new MediaItem(path));
             if (firstNew < 0) firstNew = files.Count - 1;
         }
         QueueCount.Text = $"{files.Count} file{(files.Count == 1 ? "" : "s")}";
@@ -97,18 +108,21 @@ public partial class MainWindow : Window
 
     private void LoadMedia(int index, bool autoplay)
     {
-        if (index < 0 || index >= files.Count || videoSurface is null) return;
+        if (index < 0 || index >= files.Count) return;
         try
         {
             suppressQueueSelection = true;
             Queue.SelectedIndex = index;
             suppressQueueSelection = false;
-            var path = files[index];
+            var path = files[index].Path;
             ReleaseMedia();
             var audioOnly = new[] { ".mp3", ".wav", ".ogg", ".oga", ".m4a", ".aac", ".flac", ".opus", ".wma" }.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase);
             VideoHost.Visibility = audioOnly ? Visibility.Collapsed : Visibility.Visible;
             AudioArtwork.Visibility = audioOnly ? Visibility.Visible : Visibility.Collapsed;
-            SubtitlesButton.Visibility = audioOnly ? Visibility.Collapsed : Visibility.Visible;
+            SubtitlesButton.IsEnabled = !audioOnly;
+            AudioTracksButton.IsEnabled = true;
+            StageBadge.Text = audioOnly ? "AUDIO" : "VIDEO";
+            StageChapter.Text = files[index].Name;
 
             EmptyState.Visibility = Visibility.Collapsed;
             loadedPath = path;
@@ -119,6 +133,7 @@ public partial class MainWindow : Window
             {
                 mediaPlayer!.Media = media;
             }
+            mediaPlayer!.SetRate(playbackSpeed);
             Duration.Text = "--:--";
             suppressSeek = true; Seek.Value = 0; suppressSeek = false;
             if (autoplay) PlayGraph();
@@ -130,8 +145,9 @@ public partial class MainWindow : Window
             VideoHost.Visibility = Visibility.Collapsed;
             AudioArtwork.Visibility = Visibility.Collapsed;
             EmptyState.Visibility = Visibility.Visible;
+            AudioTracksButton.IsEnabled = false;
             Status.Text = "Could not open this media file.";
-            NowPlaying.Text = "  ·  " + Path.GetFileName(files[index]);
+            NowPlaying.Text = "  ·  " + files[index].Name;
             System.Windows.MessageBox.Show(this, error.Message, "NCS Player", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
     }
@@ -140,9 +156,15 @@ public partial class MainWindow : Window
     {
         if (mediaPlayer is null) return;
         mediaPlayer.Play();
+        try { mediaPlayer.SetRate(playbackSpeed); } catch { }
         PlayButton.Content = "Ⅱ";
+        CenterPlaybackGlyph.Text = "▶";
+        CenterPlaybackBadge.Opacity = 1;
+        badgeTimer.Stop(); badgeTimer.Start();
         Status.Text = VideoHost.Visibility == Visibility.Visible ? "Playing video" : "Playing audio";
         timer.Start();
+        ShowPlaybackChrome();
+        StartPlaybackChromeTracking();
     }
 
     private void PauseGraph()
@@ -150,7 +172,12 @@ public partial class MainWindow : Window
         if (mediaPlayer is null) return;
         mediaPlayer.Pause();
         PlayButton.Content = "▶";
+        CenterPlaybackGlyph.Text = "Ⅱ";
+        CenterPlaybackBadge.Opacity = 1;
+        badgeTimer.Stop(); badgeTimer.Start();
         Status.Text = "Paused";
+        controlsIdleTimer.Stop();
+        SetPlaybackChromeVisible(true);
     }
 
     private void Play_Click(object sender, RoutedEventArgs e)
@@ -164,11 +191,35 @@ public partial class MainWindow : Window
         if (PlayButton.Content?.ToString() == "Ⅱ") PauseGraph(); else PlayGraph();
     }
 
-    private void Previous_Click(object sender, RoutedEventArgs e) => LoadMedia(Math.Max(0, Queue.SelectedIndex - 1), true);
-    private void Next_Click(object sender, RoutedEventArgs e) => LoadMedia(Math.Min(files.Count - 1, Queue.SelectedIndex + 1), true);
+    private void Previous_Click(object sender, RoutedEventArgs e) => PlayAdjacent(-1);
+    private void Next_Click(object sender, RoutedEventArgs e) => PlayAdjacent(1);
+
+    private void PlayAdjacent(int direction)
+    {
+        if (files.Count == 0) return;
+        int index;
+        if (shuffleEnabled && files.Count > 1)
+        {
+            do { index = random.Next(files.Count); } while (index == Queue.SelectedIndex);
+        }
+        else index = (Queue.SelectedIndex + direction + files.Count) % files.Count;
+        LoadMedia(index, true);
+    }
+
+    private void HandleMediaEnded()
+    {
+        if (repeatMode == 2) { SeekTo(0); PlayGraph(); return; }
+        if ((shuffleEnabled && files.Count > 1) || Queue.SelectedIndex + 1 < files.Count || repeatMode == 1)
+        {
+            PlayAdjacent(1);
+            return;
+        }
+        PauseGraph();
+        SeekTo(0);
+    }
     private void Queue_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (!suppressQueueSelection && Queue.SelectedIndex >= 0 && !StringComparer.OrdinalIgnoreCase.Equals(Queue.SelectedItem as string, loadedPath)) LoadMedia(Queue.SelectedIndex, true);
+        if (!suppressQueueSelection && Queue.SelectedIndex >= 0 && Queue.SelectedItem is MediaItem item && !StringComparer.OrdinalIgnoreCase.Equals(item.Path, loadedPath)) LoadMedia(Queue.SelectedIndex, true);
     }
     private void Queue_MouseDoubleClick(object sender, MouseButtonEventArgs e)
     {
@@ -184,6 +235,7 @@ public partial class MainWindow : Window
             var position = mediaPlayer.Time * 10_000;
             Duration.Text = FormatTime(duration);
             Elapsed.Text = FormatTime(position);
+            if (showRemaining && duration > 0) Elapsed.Text = "−" + FormatTime(duration - position);
             if (!draggingSeek && duration > 0)
             {
                 suppressSeek = true;
@@ -206,6 +258,12 @@ public partial class MainWindow : Window
     }
 
     private void Seek_MouseDown(object sender, MouseButtonEventArgs e) => draggingSeek = true;
+    private void Elapsed_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        showRemaining = !showRemaining;
+        e.Handled = true;
+        Timer_Tick(null, EventArgs.Empty);
+    }
     private void Seek_MouseUp(object sender, MouseButtonEventArgs e)
     {
         draggingSeek = false;
@@ -235,9 +293,81 @@ public partial class MainWindow : Window
         if (mediaPlayer is null) return;
         try { mediaPlayer.Mute = muted; mediaPlayer.Volume = (int)Volume.Value; } catch { }
     }
-    private void Mute_Click(object sender, RoutedEventArgs e) { muted = !muted; ApplyVolume(); ((System.Windows.Controls.Button)sender).Content = muted ? "◖×" : "◖))"; }
+    private void Mute_Click(object sender, RoutedEventArgs e) { muted = !muted; ApplyVolume(); MuteButton.Content = muted ? "◖×" : "◖))"; }
+
+    private void Back10_Click(object sender, RoutedEventArgs e) => SeekToFraction(Seek.Value - 10_000_000d / Math.Max(1, GetDurationValue()));
+    private void Forward10_Click(object sender, RoutedEventArgs e) => SeekToFraction(Seek.Value + 10_000_000d / Math.Max(1, GetDurationValue()));
+    private void Shuffle_Click(object sender, RoutedEventArgs e)
+    {
+        shuffleEnabled = !shuffleEnabled;
+        ShuffleButton.Foreground = shuffleEnabled ? new SolidColorBrush(System.Windows.Media.Color.FromRgb(16, 201, 143)) : new SolidColorBrush(System.Windows.Media.Color.FromRgb(216, 221, 229));
+        Status.Text = shuffleEnabled ? "Shuffle on" : "Shuffle off";
+    }
+    private void Repeat_Click(object sender, RoutedEventArgs e)
+    {
+        repeatMode = (repeatMode + 1) % 3;
+        RepeatButton.Content = repeatMode == 2 ? "↻¹" : "↻";
+        RepeatButton.ToolTip = repeatMode == 0 ? "Repeat off" : repeatMode == 1 ? "Repeat all" : "Repeat one";
+        RepeatButton.Foreground = repeatMode == 0 ? new SolidColorBrush(System.Windows.Media.Color.FromRgb(216, 221, 229)) : new SolidColorBrush(System.Windows.Media.Color.FromRgb(16, 201, 143));
+        Status.Text = repeatMode == 0 ? "Repeat off" : repeatMode == 1 ? "Repeat all" : "Repeat one";
+    }
+    private void Speed_Click(object sender, RoutedEventArgs e)
+    {
+        float[] speeds = [0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f];
+        var next = Array.IndexOf(speeds, playbackSpeed) + 1;
+        playbackSpeed = speeds[next % speeds.Length];
+        if (mediaPlayer is not null) { try { mediaPlayer.SetRate(playbackSpeed); } catch { } }
+        SpeedButton.Content = playbackSpeed.ToString("0.##") + "×";
+        Status.Text = "Speed " + SpeedButton.Content;
+    }
+    private void AudioTracks_Click(object sender, RoutedEventArgs e)
+    {
+        if (mediaPlayer is null || loadedPath is null) return;
+        var menu = new ContextMenu();
+        try
+        {
+            foreach (var track in mediaPlayer.AudioTrackDescription ?? Array.Empty<TrackDescription>())
+            {
+                var item = new MenuItem { Header = String.IsNullOrWhiteSpace(track.Name) ? $"Audio {track.Id}" : track.Name, IsChecked = mediaPlayer.AudioTrack == track.Id, IsCheckable = true };
+                item.Click += (_, _) => { mediaPlayer.SetAudioTrack(track.Id); Status.Text = "Audio track: " + item.Header; };
+                menu.Items.Add(item);
+            }
+        }
+        catch { }
+        if (menu.Items.Count == 0) menu.Items.Add(new MenuItem { Header = "No alternate audio tracks", IsEnabled = false });
+        menu.PlacementTarget = AudioTracksButton;
+        menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+        menu.IsOpen = true;
+    }
 
     private void Subtitles_Click(object sender, RoutedEventArgs e)
+    {
+        if (mediaPlayer is null || loadedPath is null) return;
+        var menu = new ContextMenu();
+        var off = new MenuItem { Header = "Off" };
+        off.Click += (_, _) => mediaPlayer.SetSpu(-1);
+        menu.Items.Add(off);
+        try
+        {
+            foreach (var track in mediaPlayer.SpuDescription ?? Array.Empty<TrackDescription>())
+            {
+                if (track.Id < 0) continue;
+                var item = new MenuItem { Header = String.IsNullOrWhiteSpace(track.Name) ? $"Subtitle {track.Id}" : track.Name };
+                item.Click += (_, _) => mediaPlayer.SetSpu(track.Id);
+                menu.Items.Add(item);
+            }
+        }
+        catch { }
+        menu.Items.Add(new Separator());
+        var loadFile = new MenuItem { Header = "Load subtitle file…" };
+        loadFile.Click += (_, _) => LoadExternalSubtitle();
+        menu.Items.Add(loadFile);
+        menu.PlacementTarget = SubtitlesButton;
+        menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+        menu.IsOpen = true;
+    }
+
+    private void LoadExternalSubtitle()
     {
         if (mediaPlayer is null || loadedPath is null) return;
         var picker = new Microsoft.Win32.OpenFileDialog
@@ -259,14 +389,13 @@ public partial class MainWindow : Window
         }
     }
 
-    private void ResizeVideo()
-    {
-        // LibVLC's WinForms VideoView tracks its host panel size automatically.
-    }
-
     private void ReleaseMedia()
     {
         timer.Stop();
+        controlsIdleTimer.Stop();
+        SetPlaybackChromeVisible(true);
+        SubtitlesButton.IsEnabled = false;
+        AudioTracksButton.IsEnabled = false;
         try
         {
             if (mediaPlayer is not null)
@@ -287,6 +416,95 @@ public partial class MainWindow : Window
     {
         if (e.Data.GetData(System.Windows.DataFormats.FileDrop) is string[] paths) AddFiles(paths, true);
     }
+    private void VideoFrame_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (ReferenceEquals(e.OriginalSource, Stage) || ReferenceEquals(e.OriginalSource, VideoHost)) Play_Click(sender, e);
+    }
+    private void Window_MouseMove(object sender, MouseEventArgs e)
+    {
+        if (mediaPlayer?.IsPlaying != true) return;
+        RecordPointerActivity();
+    }
+
+    private void ControlsIdleTimer_Tick(object? sender, EventArgs e)
+    {
+        if (mediaPlayer?.IsPlaying != true)
+        {
+            if (PlayButton.Content?.ToString() != "Ⅱ") controlsIdleTimer.Stop();
+            return;
+        }
+
+        var hwnd = new WindowInteropHelper(this).Handle;
+        if (!GetCursorPos(out var current) || !GetWindowRect(hwnd, out var bounds)) return;
+        var insideWindow = current.X >= bounds.Left && current.X < bounds.Right && current.Y >= bounds.Top && current.Y < bounds.Bottom;
+        if (insideWindow && (!pointerPositionInitialized || current.X != lastPointerPosition.X || current.Y != lastPointerPosition.Y))
+        {
+            lastPointerPosition = current;
+            pointerPositionInitialized = true;
+            lastPointerActivityUtc = DateTime.UtcNow;
+            if (controlsHidden) SetPlaybackChromeVisible(true);
+        }
+
+        if (controlsHidden || !pointerPositionInitialized) return;
+        if (DateTime.UtcNow - lastPointerActivityUtc >= TimeSpan.FromMilliseconds(2200))
+        {
+            SetPlaybackChromeVisible(false);
+        }
+    }
+
+    private void StartPlaybackChromeTracking()
+    {
+        pointerPositionInitialized = GetCursorPos(out lastPointerPosition);
+        lastPointerActivityUtc = DateTime.UtcNow;
+        SetPlaybackChromeVisible(true);
+        controlsIdleTimer.Stop();
+        controlsIdleTimer.Start();
+    }
+
+    private void RecordPointerActivity()
+    {
+        if (GetCursorPos(out lastPointerPosition)) pointerPositionInitialized = true;
+        lastPointerActivityUtc = DateTime.UtcNow;
+        if (controlsHidden) SetPlaybackChromeVisible(true);
+    }
+    private void ShowPlaybackChrome()
+    {
+        SetPlaybackChromeVisible(true);
+    }
+    private void SetPlaybackChromeVisible(bool visible)
+    {
+        controlsHidden = !visible;
+        if (visible)
+        {
+            if (!isFullscreen)
+            {
+                TopBar.Visibility = Visibility.Visible;
+                PlaylistSurface.Visibility = Visibility.Visible;
+                TitleRow.Height = new GridLength(42);
+                VideoFrame.SetValue(Grid.ColumnSpanProperty, 1);
+            }
+            else
+            {
+                TopBar.Visibility = Visibility.Collapsed;
+                PlaylistSurface.Visibility = Visibility.Collapsed;
+                VideoFrame.SetValue(Grid.ColumnSpanProperty, 2);
+            }
+            ControlSurface.Opacity = 1;
+            ControlSurface.IsHitTestVisible = true;
+            StageOverlay.Visibility = Visibility.Visible;
+            Mouse.OverrideCursor = null;
+        }
+        else
+        {
+            TopBar.Visibility = Visibility.Collapsed;
+            PlaylistSurface.Visibility = Visibility.Collapsed;
+            VideoFrame.SetValue(Grid.ColumnSpanProperty, 2);
+            ControlSurface.Opacity = 0;
+            ControlSurface.IsHitTestVisible = false;
+            StageOverlay.Visibility = Visibility.Collapsed;
+            Mouse.OverrideCursor = Cursors.None;
+        }
+    }
     private void TopBar_MouseLeftButtonDown(object sender, MouseButtonEventArgs e) { if (e.ChangedButton == MouseButton.Left && e.ClickCount == 2) Maximize_Click(sender, e); else if (e.ChangedButton == MouseButton.Left) DragMove(); }
     private void Minimize_Click(object sender, RoutedEventArgs e) => WindowState = System.Windows.WindowState.Minimized;
     private void Maximize_Click(object sender, RoutedEventArgs e) => WindowState = WindowState == System.Windows.WindowState.Maximized ? System.Windows.WindowState.Normal : System.Windows.WindowState.Maximized;
@@ -299,23 +517,20 @@ public partial class MainWindow : Window
         if (value)
         {
             TopBar.Visibility = Visibility.Collapsed;
-            Root.RowDefinitions[0].Height = new GridLength(0);
-            Root.RowDefinitions[2].Height = new GridLength(0);
-            var side = (Border)((Grid)Root.Children[1]).Children[1]; side.Visibility = Visibility.Collapsed;
-            ((Grid)((Border)Root.Children[2]).Child).Visibility = Visibility.Collapsed;
+            TitleRow.Height = new GridLength(0);
+            PlaylistSurface.Visibility = Visibility.Collapsed;
             VideoFrame.SetValue(Grid.ColumnSpanProperty, 2);
             WindowState = System.Windows.WindowState.Maximized;
         }
         else
         {
             TopBar.Visibility = Visibility.Visible;
-            Root.RowDefinitions[0].Height = new GridLength(50);
-            Root.RowDefinitions[2].Height = new GridLength(150);
-            var side = (Border)((Grid)Root.Children[1]).Children[1]; side.Visibility = Visibility.Visible;
-            ((Grid)((Border)Root.Children[2]).Child).Visibility = Visibility.Visible;
+            TitleRow.Height = new GridLength(42);
+            PlaylistSurface.Visibility = Visibility.Visible;
             VideoFrame.SetValue(Grid.ColumnSpanProperty, 1);
             WindowState = System.Windows.WindowState.Normal;
         }
+        ShowPlaybackChrome();
     }
 
     private void Window_KeyDown(object sender, System.Windows.Input.KeyEventArgs e)
@@ -323,17 +538,20 @@ public partial class MainWindow : Window
         if (e.Key == Key.Escape && isFullscreen) { SetFullscreen(false); e.Handled = true; }
         else if (e.Key == Key.F11 || (e.Key == Key.F && Keyboard.Modifiers == ModifierKeys.None)) { SetFullscreen(!isFullscreen); e.Handled = true; }
         else if (e.Key == Key.Space && !(Keyboard.FocusedElement is System.Windows.Controls.TextBox)) { Play_Click(sender, e); e.Handled = true; }
-        else if (e.Key == Key.Left) SeekToFraction(Seek.Value - 0.02);
-        else if (e.Key == Key.Right) SeekToFraction(Seek.Value + 0.02);
+        else if (e.Key == Key.Left) SeekToFraction(Seek.Value - 10_000_000d / Math.Max(1, GetDurationValue()));
+        else if (e.Key == Key.Right) SeekToFraction(Seek.Value + 10_000_000d / Math.Max(1, GetDurationValue()));
+        else if (e.Key == Key.M) Mute_Click(sender, e);
+        else if (e.Key == Key.C) Subtitles_Click(sender, e);
     }
 
     private void Theme_Click(object sender, RoutedEventArgs e)
     {
         lightTheme = !lightTheme;
-        Root.Background = new SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(lightTheme ? "#DDE5F0F2" : "#A8121821"));
-        TopBar.Background = new SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(lightTheme ? "#B8C6D9DE" : "#991A2936"));
-        PlaylistSurface.Background = new SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(lightTheme ? "#BFD5D9" : "#A91B2A37"));
-        ControlSurface.Background = new SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(lightTheme ? "#C8DCE0" : "#B21A2936"));
+        Root.Background = new SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(lightTheme ? "#F4F8F7" : "#121821"));
+        TopBar.Background = new SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(lightTheme ? "#FFFFFF" : "#1A2936"));
+        PlaylistSurface.Background = new SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(lightTheme ? "#FFFFFF" : "#1B2A37"));
+        ControlSurface.Background = new SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(lightTheme ? "#FFFFFF" : "#1A2936"));
+        Queue.Foreground = lightTheme ? new SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#14213D")) : new SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#D1E1E6"));
         foreach (var text in Descendants<TextBlock>(Root)) text.Foreground = lightTheme ? new SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#28434B")) : new SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#D1E1E6"));
         foreach (var button in Descendants<System.Windows.Controls.Button>(Root)) button.Foreground = lightTheme ? new SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#28434B")) : new SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#D1E1E6"));
         PlayButton.Foreground = Brushes.White;

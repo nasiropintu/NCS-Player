@@ -1,6 +1,7 @@
 [Bb]in/
 [Oo]bj/
 [pP]ublish/
+[pP]ublish-*/
 .vs/
 .idea/
 *.user
