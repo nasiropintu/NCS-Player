@@ -132,7 +132,6 @@ public partial class MainWindow : Window
             var path = files[index].Path;
             ReleaseMedia();
             var audioOnly = new[] { ".mp3", ".wav", ".ogg", ".oga", ".m4a", ".aac", ".flac", ".opus", ".wma" }.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase);
-            VideoHost.Visibility = audioOnly ? Visibility.Collapsed : Visibility.Visible;
             AudioArtwork.Visibility = audioOnly ? Visibility.Visible : Visibility.Collapsed;
             SubtitlesButton.IsEnabled = !audioOnly;
             AudioTracksButton.IsEnabled = true;
@@ -157,7 +156,6 @@ public partial class MainWindow : Window
         catch (Exception error)
         {
             ReleaseMedia();
-            VideoHost.Visibility = Visibility.Collapsed;
             AudioArtwork.Visibility = Visibility.Collapsed;
             EmptyState.Visibility = Visibility.Visible;
             AudioTracksButton.IsEnabled = false;
@@ -176,7 +174,7 @@ public partial class MainWindow : Window
         CenterPlaybackGlyph.Text = "▶";
         CenterPlaybackBadge.Opacity = 1;
         badgeTimer.Stop(); badgeTimer.Start();
-        Status.Text = VideoHost.Visibility == Visibility.Visible ? "Playing video" : "Playing audio";
+        Status.Text = AudioArtwork.Visibility == Visibility.Visible ? "Playing audio" : "Playing video";
         timer.Start();
         ShowPlaybackChrome();
         StartPlaybackChromeTracking();
@@ -494,7 +492,7 @@ public partial class MainWindow : Window
     }
     private void VideoFrame_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
-        if (ReferenceEquals(e.OriginalSource, Stage) || ReferenceEquals(e.OriginalSource, VideoHost)) Play_Click(sender, e);
+        if (ReferenceEquals(e.OriginalSource, VideoOverlay)) Play_Click(sender, e);
     }
     private void Window_MouseMove(object sender, MouseEventArgs e)
     {

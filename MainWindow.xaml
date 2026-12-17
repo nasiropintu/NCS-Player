@@ -17,17 +17,17 @@
     <SolidColorBrush x:Key="Accent" Color="#10C98F"/>
     <Style x:Key="ChromeButton" TargetType="Button">
       <Setter Property="Width" Value="34"/><Setter Property="Height" Value="30"/><Setter Property="Margin" Value="2,0"/>
-      <Setter Property="Foreground" Value="#98A2B3"/><Setter Property="Background" Value="Transparent"/><Setter Property="BorderThickness" Value="0"/>
-      <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button"><Border x:Name="chrome" CornerRadius="5" Background="{TemplateBinding Background}"><ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/></Border><ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="chrome" Property="Background" Value="#252830"/><Setter Property="Foreground" Value="#F3F5F8"/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter>
+      <Setter Property="Cursor" Value="Hand"/><Setter Property="Foreground" Value="#98A2B3"/><Setter Property="Background" Value="Transparent"/><Setter Property="BorderThickness" Value="0"/>
+      <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button"><Border x:Name="chrome" CornerRadius="5" Background="{TemplateBinding Background}"><ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/></Border><ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="chrome" Property="Background" Value="#303943"/><Setter Property="Foreground" Value="#F3F5F8"/></Trigger><Trigger Property="IsPressed" Value="True"><Setter TargetName="chrome" Property="Background" Value="#10C98F"/><Setter Property="Foreground" Value="#08120F"/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter>
     </Style>
     <Style x:Key="ToolButton" TargetType="Button">
       <Setter Property="Height" Value="34"/><Setter Property="MinWidth" Value="36"/><Setter Property="Padding" Value="9,0"/><Setter Property="Margin" Value="2,0"/>
-      <Setter Property="Foreground" Value="#D8DDE5"/><Setter Property="Background" Value="Transparent"/><Setter Property="BorderThickness" Value="0"/><Setter Property="FontSize" Value="12"/>
-      <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button"><Border x:Name="tool" CornerRadius="6" Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}"><ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/></Border><ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="tool" Property="Background" Value="#24272E"/></Trigger><Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.4"/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter>
+      <Setter Property="Cursor" Value="Hand"/><Setter Property="Foreground" Value="#D8DDE5"/><Setter Property="Background" Value="Transparent"/><Setter Property="BorderThickness" Value="0"/><Setter Property="FontSize" Value="12"/>
+      <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button"><Border x:Name="tool" CornerRadius="6" Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}"><ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/></Border><ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="tool" Property="Background" Value="#29343E"/><Setter Property="Foreground" Value="#35DFAE"/></Trigger><Trigger Property="IsPressed" Value="True"><Setter TargetName="tool" Property="Background" Value="#10C98F"/><Setter Property="Foreground" Value="#08120F"/></Trigger><Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.4"/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter>
     </Style>
     <Style x:Key="AccentToolButton" TargetType="Button" BasedOn="{StaticResource ToolButton}">
-      <Setter Property="Foreground" Value="#08120F"/><Setter Property="Background" Value="#10C98F"/><Setter Property="FontWeight" Value="SemiBold"/>
-      <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button"><Border x:Name="tool" CornerRadius="7" Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}"><ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/></Border><ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="tool" Property="Background" Value="#30D9A4"/></Trigger><Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.4"/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter>
+      <Setter Property="Cursor" Value="Hand"/><Setter Property="Foreground" Value="#08120F"/><Setter Property="Background" Value="#10C98F"/><Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button"><Border x:Name="tool" CornerRadius="7" Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}"><ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/></Border><ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="tool" Property="Background" Value="#35DFAE"/><Setter Property="Effect"><Setter.Value><DropShadowEffect Color="#10C98F" BlurRadius="12" ShadowDepth="0" Opacity="0.5"/></Setter.Value></Setter></Trigger><Trigger Property="IsPressed" Value="True"><Setter TargetName="tool" Property="Background" Value="#0CA879"/></Trigger><Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.4"/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter>
     </Style>
     <Style x:Key="QueueItemStyle" TargetType="ListBoxItem">
       <Setter Property="Padding" Value="9,8"/><Setter Property="Margin" Value="5,2"/><Setter Property="Foreground" Value="#E8EBF0"/><Setter Property="HorizontalContentAlignment" Value="Stretch"/>
@@ -48,7 +48,7 @@
           <Button Content="×" ToolTip="Close" Click="Close_Click" Style="{StaticResource ChromeButton}"/>
         </StackPanel>
         <StackPanel Orientation="Horizontal" VerticalAlignment="Center" MinWidth="0">
-          <Border Width="23" Height="23" CornerRadius="6" Background="#10C98F" Margin="0,0,8,0"><TextBlock Text="N" Foreground="#07100D" FontWeight="Bold" FontSize="14" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
+          <Border Width="27" Height="27" CornerRadius="6" Background="White" Margin="0,0,8,0" Padding="1"><Image Source="pack://application:,,,/ncs-player-icon.png" Stretch="Uniform" ToolTip="NCS Player"/></Border>
           <TextBlock Text="NCS Player" Foreground="#F3F5F8" FontWeight="SemiBold" FontSize="12.5" VerticalAlignment="Center" Margin="0,0,10,0"/>
           <Border Width="1" Height="14" Background="#30343C" Margin="0,0,10,0"/>
           <TextBlock x:Name="NowPlaying" Text="Choose or drop media files" Foreground="#98A2B3" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="500"/>
@@ -59,7 +59,8 @@
       <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="330"/></Grid.ColumnDefinitions>
       <Border x:Name="VideoFrame" Grid.Column="0" Background="#000000" ClipToBounds="True" MouseMove="Window_MouseMove" MouseLeftButtonDown="VideoFrame_MouseLeftButtonDown">
         <Grid x:Name="Stage">
-          <vlc:VideoView x:Name="VideoHost" Visibility="Collapsed"/>
+          <vlc:VideoView x:Name="VideoHost">
+          <Grid x:Name="VideoOverlay" Background="Transparent" MouseMove="Window_MouseMove" MouseLeftButtonDown="VideoFrame_MouseLeftButtonDown">
           <StackPanel x:Name="AudioArtwork" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed">
             <Border Width="170" Height="170" CornerRadius="16" Background="#11151C" BorderBrush="#2D343F" BorderThickness="1"><Grid><TextBlock Text="♫" FontSize="84" Foreground="#10C98F" HorizontalAlignment="Center" VerticalAlignment="Center"/></Grid></Border>
             <TextBlock Text="AUDIO PLAYBACK" Foreground="#98A2B3" FontSize="11" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,14,0,0"/>
@@ -106,6 +107,8 @@
               <DockPanel Height="17" Margin="1,4,1,0"><TextBlock x:Name="Status" Text="Ready" Foreground="#AAB2BF" FontSize="10" VerticalAlignment="Center"/><TextBlock Text="Space Play/Pause · ←/→ Seek · F Fullscreen" Foreground="#667085" FontSize="10" HorizontalAlignment="Right" VerticalAlignment="Center"/></DockPanel>
             </StackPanel>
           </Border>
+          </Grid>
+          </vlc:VideoView>
         </Grid>
       </Border>
       <Border x:Name="PlaylistSurface" Grid.Column="1" Background="#0C0E12" BorderBrush="#1C2027" BorderThickness="1,0,0,0">
